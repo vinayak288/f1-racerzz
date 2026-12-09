@@ -187,22 +187,26 @@ CREATE POLICY "Owner insert unlocked cars"
 
 -- car_customizations
 DROP POLICY IF EXISTS "Owner manage customizations" ON public.car_customizations;
+DROP POLICY IF EXISTS "Owner select customizations" ON public.car_customizations;
 CREATE POLICY "Owner select customizations"
   ON public.car_customizations FOR SELECT
   TO authenticated
   USING ((select auth.uid()) = user_id);
 
+DROP POLICY IF EXISTS "Owner insert customizations" ON public.car_customizations;
 CREATE POLICY "Owner insert customizations"
   ON public.car_customizations FOR INSERT
   TO authenticated
   WITH CHECK ((select auth.uid()) = user_id);
 
+DROP POLICY IF EXISTS "Owner update customizations" ON public.car_customizations;
 CREATE POLICY "Owner update customizations"
   ON public.car_customizations FOR UPDATE
   TO authenticated
   USING ((select auth.uid()) = user_id)
   WITH CHECK ((select auth.uid()) = user_id);
 
+DROP POLICY IF EXISTS "Owner delete customizations" ON public.car_customizations;
 CREATE POLICY "Owner delete customizations"
   ON public.car_customizations FOR DELETE
   TO authenticated
@@ -210,6 +214,7 @@ CREATE POLICY "Owner delete customizations"
 
 -- multiplayer_rooms
 DROP POLICY IF EXISTS "Public read non-private rooms" ON public.multiplayer_rooms;
+DROP POLICY IF EXISTS "Read accessible rooms" ON public.multiplayer_rooms;
 CREATE POLICY "Read accessible rooms"
   ON public.multiplayer_rooms FOR SELECT
   TO authenticated
@@ -218,7 +223,7 @@ CREATE POLICY "Read accessible rooms"
     OR (select auth.uid()) = host_user_id
     OR EXISTS (
       SELECT 1 FROM public.room_players rp
-      WHERE rp.room_id = id AND rp.user_id = (select auth.uid())
+      WHERE rp.room_id = multiplayer_rooms.id AND rp.user_id = (select auth.uid())
     )
   );
 
@@ -243,23 +248,27 @@ CREATE POLICY "Host delete room"
 
 -- room_players
 DROP POLICY IF EXISTS "Public read room players" ON public.room_players;
+DROP POLICY IF EXISTS "Authenticated read room players" ON public.room_players;
 CREATE POLICY "Authenticated read room players"
   ON public.room_players FOR SELECT
   TO authenticated
   USING (true);
 
 DROP POLICY IF EXISTS "User manage own room seat" ON public.room_players;
+DROP POLICY IF EXISTS "User insert own room seat" ON public.room_players;
 CREATE POLICY "User insert own room seat"
   ON public.room_players FOR INSERT
   TO authenticated
   WITH CHECK ((select auth.uid()) = user_id);
 
+DROP POLICY IF EXISTS "User update own room seat" ON public.room_players;
 CREATE POLICY "User update own room seat"
   ON public.room_players FOR UPDATE
   TO authenticated
   USING ((select auth.uid()) = user_id)
   WITH CHECK ((select auth.uid()) = user_id);
 
+DROP POLICY IF EXISTS "User delete own room seat" ON public.room_players;
 CREATE POLICY "User delete own room seat"
   ON public.room_players FOR DELETE
   TO authenticated
@@ -402,3 +411,20 @@ AS $$
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_leaderboard(TEXT, UUID[], INTEGER) TO anon, authenticated;
+
+-- Ensure Data API roles have explicit table access (RLS still restricts row access)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT ON public.player_profiles, public.player_statistics, public.cars, public.race_results, public.achievements TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  public.users,
+  public.player_profiles,
+  public.player_statistics,
+  public.unlocked_cars,
+  public.car_customizations,
+  public.multiplayer_rooms,
+  public.room_players,
+  public.race_results,
+  public.player_achievements,
+  public.player_rewards,
+  public.friendships
+TO authenticated;
