@@ -22,3 +22,5 @@ server/data/*.json
 Thumbs.db
 .vscode/
 .idea/
+
+.vercel
