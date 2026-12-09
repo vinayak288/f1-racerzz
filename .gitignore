@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+server/node_modules/
+
+# Build outputs
+dist/
+server/dist/
+
+# Environment variables & secrets
+.env
+.env.local
+.env.*.local
+server/.env
+server/.env.local
+
+# Local dev data
+server/data/*.json
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

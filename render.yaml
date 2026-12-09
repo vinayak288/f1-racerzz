@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: f1-racerzz-multiplayer
+    runtime: docker
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
+    envVars:
+      - key: PORT
+        value: 4000
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+    healthCheckPath: /health
