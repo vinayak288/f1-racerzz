@@ -171,18 +171,19 @@ export class DataStore {
     if (!existing) {
       const cleanName = (username || email.split('@')[0] || 'Racer').slice(0, 18);
       await this.supabase.from('users').upsert({ id: userId, email });
-      await this.supabase.from('player_profiles').upsert({
-        user_id: userId,
-        username: `${cleanName}_${userId.slice(0, 4)}`,
-        player_tag: `APX-${userId.slice(0, 5).toUpperCase()}`,
-        avatar_url: `https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${userId}`,
-      });
-      await this.supabase.from('player_statistics').upsert({ user_id: userId });
-      for (const carId of STARTER_CARS) {
-        await this.supabase
-          .from('unlocked_cars')
-          .upsert({ user_id: userId, car_id: carId }, { onConflict: 'user_id,car_id' });
-      }
+      await Promise.all([
+        this.supabase.from('player_profiles').upsert({
+          user_id: userId,
+          username: `${cleanName}_${userId.slice(0, 4)}`,
+          player_tag: `APX-${userId.slice(0, 5).toUpperCase()}`,
+          avatar_url: `https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${userId}`,
+        }),
+        this.supabase.from('player_statistics').upsert({ user_id: userId }),
+        this.supabase.from('unlocked_cars').upsert(
+          STARTER_CARS.map((carId) => ({ user_id: userId, car_id: carId })),
+          { onConflict: 'user_id,car_id' }
+        ),
+      ]);
     }
     return this.getSupabaseBundle(userId);
   }
@@ -190,17 +191,40 @@ export class DataStore {
   private async getSupabaseBundle(userId: string) {
     if (!this.supabase) return null;
     const [profRes, statsRes, carsRes, custRes, achRes, friendRes] = await Promise.all([
-      this.supabase.from('player_profiles').select('*').eq('user_id', userId).maybeSingle(),
-      this.supabase.from('player_statistics').select('*').eq('user_id', userId).maybeSingle(),
+      this.supabase
+        .from('player_profiles')
+        .select('id, user_id, username, player_tag, avatar_url, level, xp, credits, total_distance_km, favorite_car_id, created_at')
+        .eq('user_id', userId)
+        .maybeSingle(),
+      this.supabase
+        .from('player_statistics')
+        .select('total_races, wins, losses, podiums, best_lap_ms_by_map, top_speed_kmh, total_drifts, total_crashes')
+        .eq('user_id', userId)
+        .maybeSingle(),
       this.supabase.from('unlocked_cars').select('car_id').eq('user_id', userId),
-      this.supabase.from('car_customizations').select('*').eq('user_id', userId),
-      this.supabase.from('player_achievements').select('*').eq('user_id', userId),
+      this.supabase
+        .from('car_customizations')
+        .select('car_id, paint_color, metallic_finish, wheel_id, wheel_color, spoiler_id, body_kit_id, neon_color, window_tint, plate_text')
+        .eq('user_id', userId),
+      this.supabase
+        .from('player_achievements')
+        .select('achievement_id, progress, unlocked_at')
+        .eq('user_id', userId),
       this.supabase.from('friendships').select('friend_user_id').eq('user_id', userId),
     ]);
 
     if (!profRes.data) return null;
     const p = profRes.data;
-    const s = statsRes.data ?? {};
+    const s = (statsRes.data ?? {}) as {
+      total_races?: number;
+      wins?: number;
+      losses?: number;
+      podiums?: number;
+      best_lap_ms_by_map?: Partial<Record<MapId, number>>;
+      top_speed_kmh?: number;
+      total_drifts?: number;
+      total_crashes?: number;
+    };
     const customizations: Record<string, CarCustomization> = {};
     for (const row of custRes.data ?? []) {
       customizations[row.car_id] = {
@@ -380,41 +404,41 @@ export class DataStore {
     }
 
     if (this.supabase) {
-      await this.supabase
-        .from('player_profiles')
-        .update({
-          xp: newXp,
-          level: newLevel,
-          credits: newCredits,
-          total_distance_km: newDist,
-          favorite_car_id: params.carId,
-        })
-        .eq('user_id', params.userId);
-
-      await this.supabase
-        .from('player_statistics')
-        .update({
-          total_races: bundle.stats.totalRaces + (isOfficialRace ? 1 : 0),
-          wins: bundle.stats.wins + (isWin ? 1 : 0),
-          losses: bundle.stats.losses + (isLoss ? 1 : 0),
-          podiums: bundle.stats.podiums + (isPodium ? 1 : 0),
-          best_lap_ms_by_map: bestMapLaps,
-          top_speed_kmh: newTopSpeed,
-        })
-        .eq('user_id', params.userId);
-
-      await this.supabase.from('race_results').insert({
-        room_id: params.roomId ?? null,
-        user_id: params.userId,
-        map_id: params.mapId,
-        game_mode: params.gameMode,
-        car_id: params.carId,
-        position: params.position,
-        total_time_ms: params.totalTimeMs,
-        best_lap_ms: params.bestLapMs,
-        xp_earned: params.xpEarned,
-        credits_earned: params.creditsEarned,
-      });
+      await Promise.all([
+        this.supabase
+          .from('player_profiles')
+          .update({
+            xp: newXp,
+            level: newLevel,
+            credits: newCredits,
+            total_distance_km: newDist,
+            favorite_car_id: params.carId,
+          })
+          .eq('user_id', params.userId),
+        this.supabase
+          .from('player_statistics')
+          .update({
+            total_races: bundle.stats.totalRaces + (isOfficialRace ? 1 : 0),
+            wins: bundle.stats.wins + (isWin ? 1 : 0),
+            losses: bundle.stats.losses + (isLoss ? 1 : 0),
+            podiums: bundle.stats.podiums + (isPodium ? 1 : 0),
+            best_lap_ms_by_map: bestMapLaps,
+            top_speed_kmh: newTopSpeed,
+          })
+          .eq('user_id', params.userId),
+        this.supabase.from('race_results').insert({
+          room_id: params.roomId ?? null,
+          user_id: params.userId,
+          map_id: params.mapId,
+          game_mode: params.gameMode,
+          car_id: params.carId,
+          position: params.position,
+          total_time_ms: params.totalTimeMs,
+          best_lap_ms: params.bestLapMs,
+          xp_earned: params.xpEarned,
+          credits_earned: params.creditsEarned,
+        }),
+      ]);
 
       return this.getSupabaseBundle(params.userId);
     }
@@ -489,6 +513,28 @@ export class DataStore {
 
   public async getLeaderboard(mapId?: MapId, friendIds?: string[]): Promise<LeaderboardEntry[]> {
     if (this.supabase) {
+      const rpcRes = await this.supabase.rpc('get_leaderboard', {
+        p_map_id: mapId ?? null,
+        p_friend_ids: friendIds && friendIds.length > 0 ? friendIds : null,
+        p_limit: 50,
+      });
+      if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+        return rpcRes.data.map((r: Record<string, unknown>) => ({
+          rank: Number(r.rank),
+          userId: String(r.user_id),
+          username: String(r.username),
+          playerTag: String(r.player_tag),
+          avatarUrl: String(r.avatar_url),
+          level: Number(r.level),
+          xp: Number(r.xp),
+          wins: Number(r.wins),
+          totalRaces: Number(r.total_races),
+          winRate: Number(r.win_rate),
+          bestLapMs: r.best_lap_ms === null ? null : Number(r.best_lap_ms),
+          favoriteCarId: String(r.favorite_car_id),
+        }));
+      }
+
       let query = this.supabase
         .from('player_profiles')
         .select('user_id, username, player_tag, avatar_url, level, xp, favorite_car_id')
@@ -503,16 +549,19 @@ export class DataStore {
       const userIds = (profs ?? []).map((p) => p.user_id);
       const { data: stats } =
         userIds.length > 0
-          ? await this.supabase.from('player_statistics').select('*').in('user_id', userIds)
+          ? await this.supabase
+              .from('player_statistics')
+              .select('user_id, total_races, wins, best_lap_ms_by_map')
+              .in('user_id', userIds)
           : { data: [] };
 
       const statsMap = new Map((stats ?? []).map((s) => [s.user_id, s]));
 
       return (profs ?? []).map((p, idx) => {
-        const s = statsMap.get(p.user_id) ?? {};
-        const total = s.total_races ?? 0;
-        const wins = s.wins ?? 0;
-        const bestMap = s.best_lap_ms_by_map ?? {};
+        const s = statsMap.get(p.user_id);
+        const total = s?.total_races ?? 0;
+        const wins = s?.wins ?? 0;
+        const bestMap = (s?.best_lap_ms_by_map ?? {}) as Partial<Record<MapId, number>>;
         return {
           rank: idx + 1,
           userId: p.user_id,

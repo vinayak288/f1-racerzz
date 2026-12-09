@@ -48,6 +48,7 @@ interface GameStoreState {
   audio: AudioSettings;
 
   hydrateAuth: () => Promise<void>;
+  initAuthListener: () => () => void;
   setSession: (token: string, bundle: PlayerBundle) => void;
   enterGuestMode: (username?: string) => void;
   logout: () => Promise<void>;
@@ -83,6 +84,7 @@ interface GameStoreState {
 }
 
 const TOKEN_KEY = 'f1racerzz_token';
+const GUEST_KEY = 'f1racerzz_guest';
 const GRAPHICS_KEY = 'f1racerzz_graphics';
 const AUDIO_KEY = 'f1racerzz_audio';
 const CAR_KEY = 'f1racerzz_car';
@@ -133,11 +135,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ loadingAuth: true });
     try {
       if (isSupabaseConfigured && supabase) {
-        const { data } = await supabase.auth.getSession();
-        const supaToken = data.session?.access_token;
-        if (supaToken) {
-          const bundle = await fetchPlayerBundle(supaToken);
+        const [{ data: sessionData }, { data: userData, error: userErr }] = await Promise.all([
+          supabase.auth.getSession(),
+          supabase.auth.getUser(),
+        ]);
+        const supaToken = sessionData.session?.access_token;
+        if (supaToken && !userErr && userData.user) {
+          const bundle = await fetchPlayerBundle(
+            supaToken,
+            (userData.user.user_metadata?.username as string | undefined) || undefined
+          );
           localStorage.setItem(TOKEN_KEY, supaToken);
+          localStorage.removeItem(GUEST_KEY);
           set({ token: supaToken, bundle, isGuest: false, loadingAuth: false });
           return;
         }
@@ -146,17 +155,59 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const savedToken = localStorage.getItem(TOKEN_KEY);
       if (savedToken) {
         const bundle = await fetchPlayerBundle(savedToken);
+        localStorage.removeItem(GUEST_KEY);
         set({ token: savedToken, bundle, isGuest: false, loadingAuth: false });
+        return;
+      }
+
+      const guestName = localStorage.getItem(GUEST_KEY);
+      if (guestName) {
+        set({
+          token: null,
+          isGuest: true,
+          bundle: buildEmptyBundle('guest-local', guestName),
+          loadingAuth: false,
+        });
         return;
       }
     } catch {
       localStorage.removeItem(TOKEN_KEY);
     }
-    set({ token: null, bundle: null, loadingAuth: false });
+    set({ token: null, bundle: null, isGuest: false, loadingAuth: false });
+  },
+
+  initAuthListener: () => {
+    if (!isSupabaseConfigured || !supabase) return () => {};
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'SIGNED_OUT') {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(GUEST_KEY);
+        set({ token: null, isGuest: false, bundle: null, activeRoom: null, loadingAuth: false });
+      } else if (
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') &&
+        session?.access_token
+      ) {
+        try {
+          const bundle = await fetchPlayerBundle(
+            session.access_token,
+            (session.user.user_metadata?.username as string | undefined) || undefined
+          );
+          localStorage.setItem(TOKEN_KEY, session.access_token);
+          localStorage.removeItem(GUEST_KEY);
+          set({ token: session.access_token, bundle, isGuest: false, loadingAuth: false });
+        } catch {
+          // Keep current state until next explicit refresh
+        }
+      }
+    });
+    return () => subscription.unsubscribe();
   },
 
   setSession: (token, bundle) => {
     localStorage.setItem(TOKEN_KEY, token);
+    localStorage.removeItem(GUEST_KEY);
     const savedLocalCar = localStorage.getItem(CAR_KEY);
     const fav =
       savedLocalCar && bundle.unlockedCars.includes(savedLocalCar)
@@ -175,6 +226,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   enterGuestMode: (username = 'GuestDriver') => {
+    localStorage.setItem(GUEST_KEY, username);
     const guestBundle = buildEmptyBundle('guest-local', username);
     set({
       token: null,
@@ -186,6 +238,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   logout: async () => {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(GUEST_KEY);
     if (isSupabaseConfigured && supabase) {
       await supabase.auth.signOut();
     }

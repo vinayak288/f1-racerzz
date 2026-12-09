@@ -88,8 +88,8 @@ Open `http://localhost:5173`.
 
 ## Database Setup (Supabase)
 1. Create a new Supabase project.
-2. Open the **SQL Editor** in Supabase and execute `supabase/migrations/001_initial_schema.sql`.
-3. Copy your **Project URL**, **anon public key**, and **service_role key** into Vercel (frontend `VITE_*` only) and your external multiplayer server environment variables (`SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` server-side only).
+2. Open the **SQL Editor** in Supabase and execute `supabase/migrations/001_initial_schema.sql`, followed by `supabase/migrations/002_auth_and_query_optimizations.sql` (adds covering/partial/FK/GIN indexes, optimized `(select auth.uid())` RLS policies, and the `get_leaderboard` RPC).
+3. Copy your **Project URL**, **anon/publishable key**, and **service_role key** into Vercel (frontend `VITE_*` only) and your external multiplayer server environment variables (`SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` server-side only; use Supabase's Supavisor transaction pooler string if connecting direct Postgres).
 
 ---
 

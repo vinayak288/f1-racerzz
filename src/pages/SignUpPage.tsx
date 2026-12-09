@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
 import { loginWithGoogle, signUpAccount } from '@/lib/api';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -7,7 +7,10 @@ import { useGameStore } from '@/store/useGameStore';
 
 export function SignUpPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { setSession } = useGameStore();
+  const rawRedirect = searchParams.get('redirect') || '/dashboard';
+  const redirectTarget = rawRedirect.startsWith('/') ? rawRedirect : '/dashboard';
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -34,7 +37,7 @@ export function SignUpPage() {
         setNotice('Account created! Please check your email to confirm your account, then log in.');
       } else {
         setSession(res.token, res.bundle);
-        navigate('/dashboard');
+        navigate(redirectTarget, { replace: true });
       }
     } catch (err) {
       setError((err as Error).message);
@@ -147,7 +150,10 @@ export function SignUpPage() {
 
         <p className="mt-5 text-center text-xs text-slate-400">
           Already licensed?{' '}
-          <Link to="/login" className="font-bold text-[#00d2ff] hover:underline">
+          <Link
+            to={searchParams.get('redirect') ? `/login?redirect=${encodeURIComponent(redirectTarget)}` : '/login'}
+            className="font-bold text-[#00d2ff] hover:underline"
+          >
             Sign in here
           </Link>
         </p>

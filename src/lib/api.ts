@@ -167,17 +167,40 @@ export async function fetchPlayerBundle(
     if (!uid) throw new Error('Invalid session');
 
     const [profRes, statsRes, carsRes, custRes, achRes, friendRes] = await Promise.all([
-      supabase.from('player_profiles').select('*').eq('user_id', uid).single(),
-      supabase.from('player_statistics').select('*').eq('user_id', uid).single(),
+      supabase
+        .from('player_profiles')
+        .select('id, user_id, username, player_tag, avatar_url, level, xp, credits, total_distance_km, favorite_car_id, created_at')
+        .eq('user_id', uid)
+        .single(),
+      supabase
+        .from('player_statistics')
+        .select('total_races, wins, losses, podiums, best_lap_ms_by_map, top_speed_kmh, total_drifts, total_crashes')
+        .eq('user_id', uid)
+        .single(),
       supabase.from('unlocked_cars').select('car_id').eq('user_id', uid),
-      supabase.from('car_customizations').select('*').eq('user_id', uid),
-      supabase.from('player_achievements').select('*').eq('user_id', uid),
+      supabase
+        .from('car_customizations')
+        .select('car_id, paint_color, metallic_finish, wheel_id, wheel_color, spoiler_id, body_kit_id, neon_color, window_tint, plate_text')
+        .eq('user_id', uid),
+      supabase
+        .from('player_achievements')
+        .select('achievement_id, progress, unlocked_at')
+        .eq('user_id', uid),
       supabase.from('friendships').select('friend_user_id').eq('user_id', uid),
     ]);
 
     if (profRes.error) throw new Error(profRes.error.message);
     const p = profRes.data;
-    const s = statsRes.data ?? {};
+    const s = (statsRes.data ?? {}) as {
+      total_races?: number;
+      wins?: number;
+      losses?: number;
+      podiums?: number;
+      best_lap_ms_by_map?: Partial<Record<MapId, number>>;
+      top_speed_kmh?: number;
+      total_drifts?: number;
+      total_crashes?: number;
+    };
     const customizations: Record<string, CarCustomization> = {};
     for (const c of custRes.data ?? []) {
       customizations[c.car_id] = {
@@ -417,6 +440,29 @@ export async function apiFetchLeaderboard(
     return apiFetch<LeaderboardEntry[]>(`/api/leaderboard?${params.toString()}`);
   }
   if (isSupabaseConfigured && supabase) {
+    // Prefer single-query SQL RPC (uses covering indexes + single round-trip)
+    const rpcRes = await supabase.rpc('get_leaderboard', {
+      p_map_id: mapId ?? null,
+      p_friend_ids: friendIds && friendIds.length > 0 ? friendIds : null,
+      p_limit: 50,
+    });
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      return rpcRes.data.map((r: Record<string, unknown>) => ({
+        rank: Number(r.rank),
+        userId: String(r.user_id),
+        username: String(r.username),
+        playerTag: String(r.player_tag),
+        avatarUrl: String(r.avatar_url),
+        level: Number(r.level),
+        xp: Number(r.xp),
+        wins: Number(r.wins),
+        totalRaces: Number(r.total_races),
+        winRate: Number(r.win_rate),
+        bestLapMs: r.best_lap_ms === null ? null : Number(r.best_lap_ms),
+        favoriteCarId: String(r.favorite_car_id),
+      }));
+    }
+
     let q = supabase
       .from('player_profiles')
       .select('user_id, username, player_tag, avatar_url, level, xp, favorite_car_id')
@@ -426,14 +472,17 @@ export async function apiFetchLeaderboard(
     const { data: profs } = await q;
     const uids = (profs ?? []).map((p) => p.user_id);
     const { data: stats } = uids.length
-      ? await supabase.from('player_statistics').select('*').in('user_id', uids)
+      ? await supabase
+          .from('player_statistics')
+          .select('user_id, total_races, wins, best_lap_ms_by_map')
+          .in('user_id', uids)
       : { data: [] };
     const sMap = new Map((stats ?? []).map((s) => [s.user_id, s]));
     return (profs ?? []).map((p, idx) => {
-      const s = sMap.get(p.user_id) ?? {};
-      const tot = s.total_races ?? 0;
-      const wins = s.wins ?? 0;
-      const bm = s.best_lap_ms_by_map ?? {};
+      const s = sMap.get(p.user_id);
+      const tot = s?.total_races ?? 0;
+      const wins = s?.wins ?? 0;
+      const bm = (s?.best_lap_ms_by_map ?? {}) as Partial<Record<MapId, number>>;
       return {
         rank: idx + 1,
         userId: p.user_id,
@@ -460,10 +509,30 @@ export async function apiListRooms(): Promise<RoomState[]> {
   if (isSupabaseConfigured && supabase) {
     const { data } = await supabase
       .from('multiplayer_rooms')
-      .select('*, room_players(*)')
+      .select(
+        'id, room_code, name, host_user_id, is_private, password_hash, map_id, race_type, laps, max_players, damage_enabled, status, created_at, room_players(user_id, car_id, customization, is_ready, is_connected, slot_index)'
+      )
       .eq('is_private', false)
       .neq('status', 'finished')
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(25);
+
+    const playerIds = Array.from(
+      new Set(
+        (data ?? []).flatMap((r) =>
+          (r.room_players ?? []).map((rp: Record<string, unknown>) => String(rp.user_id))
+        )
+      )
+    );
+    const { data: profs } =
+      playerIds.length > 0
+        ? await supabase
+            .from('player_profiles')
+            .select('user_id, username, avatar_url, level')
+            .in('user_id', playerIds)
+        : { data: [] };
+    const profMap = new Map((profs ?? []).map((p) => [p.user_id, p]));
+
     return (data ?? []).map((r) => ({
       id: r.id,
       roomCode: r.room_code,
@@ -477,19 +546,25 @@ export async function apiListRooms(): Promise<RoomState[]> {
       maxPlayers: r.max_players,
       damageEnabled: r.damage_enabled,
       status: r.status,
-      players: (r.room_players ?? []).map((rp: Record<string, unknown>) => ({
-        userId: String(rp.user_id),
-        username: 'Racer',
-        avatarUrl: `https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${rp.user_id}`,
-        level: 1,
-        carId: String(rp.car_id),
-        customization:
-          (rp.customization as CarCustomization) || getDefaultCustomization(String(rp.car_id)),
-        isReady: Boolean(rp.is_ready),
-        isHost: rp.user_id === r.host_user_id,
-        isConnected: Boolean(rp.is_connected),
-        slotIndex: Number(rp.slot_index || 0),
-      })),
+      players: (r.room_players ?? []).map((rp: Record<string, unknown>) => {
+        const uid = String(rp.user_id);
+        const prof = profMap.get(uid);
+        return {
+          userId: uid,
+          username: prof?.username ?? 'Racer',
+          avatarUrl:
+            prof?.avatar_url ??
+            `https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${uid}`,
+          level: prof?.level ?? 1,
+          carId: String(rp.car_id),
+          customization:
+            (rp.customization as CarCustomization) || getDefaultCustomization(String(rp.car_id)),
+          isReady: Boolean(rp.is_ready),
+          isHost: uid === r.host_user_id,
+          isConnected: Boolean(rp.is_connected),
+          slotIndex: Number(rp.slot_index || 0),
+        };
+      }),
       createdAt: r.created_at,
     }));
   }

@@ -1,13 +1,17 @@
 import { FormEvent, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { KeyRound, LogIn, Zap } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { KeyRound, LogIn, ShieldAlert, Zap } from 'lucide-react';
 import { loginAccount, loginWithGoogle, sendPasswordReset } from '@/lib/api';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { useGameStore } from '@/store/useGameStore';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { setSession, enterGuestMode } = useGameStore();
+  const rawRedirect = searchParams.get('redirect') || '/dashboard';
+  const redirectTarget = rawRedirect.startsWith('/') ? rawRedirect : '/dashboard';
+  const reason = searchParams.get('reason');
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -24,7 +28,7 @@ export function LoginPage() {
     try {
       const res = await loginAccount({ identifier, password });
       setSession(res.token, res.bundle);
-      navigate('/dashboard');
+      navigate(redirectTarget, { replace: true });
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -49,7 +53,7 @@ export function LoginPage() {
 
   const handleGuest = () => {
     enterGuestMode('GuestRacer');
-    navigate('/dashboard');
+    navigate(reason === 'account_required' ? '/dashboard' : redirectTarget, { replace: true });
   };
 
   return (
@@ -75,6 +79,12 @@ export function LoginPage() {
           </div>
         </div>
 
+        {reason === 'account_required' && (
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+            Sign in or create an account to access Online Multiplayer &amp; Cloud Profiles.
+          </div>
+        )}
         {error && (
           <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
             {error}
@@ -190,7 +200,10 @@ export function LoginPage() {
 
         <p className="mt-4 text-center text-xs text-slate-400">
           Need an account?{' '}
-          <Link to="/signup" className="font-bold text-[#ff2a3c] hover:underline">
+          <Link
+            to={searchParams.get('redirect') ? `/signup?redirect=${encodeURIComponent(redirectTarget)}` : '/signup'}
+            className="font-bold text-[#ff2a3c] hover:underline"
+          >
             Register here
           </Link>
         </p>
